@@ -1,0 +1,80 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:  # 允许手动触发
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: 检出代码
+      uses: actions/checkout@v4
+      
+    - name: 设置Python环境
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+    
+    - name: 安装Buildozer
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y \
+          python3-pip \
+          build-essential \
+          git \
+          zip \
+          unzip \
+          openjdk-17-jdk \
+          zlib1g-dev \
+          libncurses5-dev \
+          libncursesw5-dev \
+          libtinfo5 \
+          python3-venv
+        pip3 install --user buildozer cython==0.29.33 virtualenv
+    
+    - name: 初始化Buildozer配置
+      run: |
+        # 如果不存在buildozer.spec，则创建
+        if [ ! -f "buildozer.spec" ]; then
+          buildozer init
+          # 修改配置文件
+          sed -i "s/^requirements = .*/requirements = python3, flet/g" buildozer.spec
+          sed -i "s/^title = .*/title = My Flet App/g" buildozer.spec
+          sed -i "s/^package.name = .*/package.name = myapp/g" buildozer.spec
+          sed -i "s/^package.domain = .*/package.domain = org.test/g" buildozer.spec
+        fi
+    
+    - name: 构建APK
+      run: |
+        # 设置Buildozer缓存
+        export BUILDOLDER_CACHE_DIR="$HOME/.buildozer"
+        mkdir -p $BUILDOLDER_CACHE_DIR
+        
+        # 开始构建
+        buildozer android debug
+        echo "构建完成！"
+        
+    - name: 上传APK到Artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: android-apk
+        path: |
+          bin/*.apk
+          bin/*.aab
+        retention-days: 7
+        
+    - name: 上传APK到Release
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v1
+      with:
+        files: bin/*.apk
+        token: ${{ secrets.GITHUB_TOKEN }}
+        
+    - name: 发送构建通知
+      if: always()
+      run: |
+        echo "APK构建完成！"
+        echo "下载链接: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
