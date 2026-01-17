@@ -1,0 +1,113 @@
+name: Advanced APK Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号'
+        required: true
+        default: '1.0.0'
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  APP_NAME: "MyApp"
+  PACKAGE_NAME: "com.example.app"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: 设置Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+        cache: 'pip'
+    
+    - name: 安装系统依赖
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y \
+          build-essential \
+          git \
+          zip \
+          unzip \
+          curl \
+          wget \
+          libssl-dev \
+          libffi-dev \
+          libbz2-dev \
+          libsqlite3-dev \
+          libncurses5-dev \
+          libgdbm-dev \
+          liblzma-dev \
+          libreadline-dev \
+          tk-dev \
+          uuid-dev \
+          libgmp-dev
+        sudo apt-get install -y \
+          openjdk-17-jdk \
+          ccache \
+          autoconf \
+          automake \
+          libtool \
+          pkg-config
+    
+    - name: 设置Android SDK
+      run: |
+        mkdir -p ~/.android
+        touch ~/.android/repositories.cfg
+        wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip
+        unzip -q commandlinetools-linux-9477386_latest.zip -d ~/.android/cmdline-tools
+        mv ~/.android/cmdline-tools/cmdline-tools ~/.android/cmdline-tools/latest
+        export ANDROID_HOME="$HOME/.android"
+        export ANDROID_SDK_ROOT="$ANDROID_HOME"
+        echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+        echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+        echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+    
+    - name: 安装Buildozer
+      run: |
+        python -m pip install --upgrade pip
+        pip install buildozer cython==0.29.33
+    
+    - name: 配置Buildozer
+      run: |
+        if [ ! -f "buildozer.spec" ]; then
+          buildozer init
+        fi
+        # 更新配置文件
+        sed -i "s/^title = .*/title = ${{ env.APP_NAME }}/g" buildozer.spec
+        sed -i "s/^package.name = .*/package.name = ${{ env.PACKAGE_NAME }}/g" buildozer.spec
+        sed -i "s/^package.domain = .*/package.domain = org.example/g" buildozer.spec
+        sed -i "s|^source.dir = .*|source.dir = .|g" buildozer.spec
+        sed -i "s/^version = .*/version = ${{ github.event.inputs.version || '1.0.0' }}/g" buildozer.spec
+        sed -i "s/^requirements = .*/requirements = python3, flet/g" buildozer.spec
+        sed -i "s/^orientation = .*/orientation = portrait/g" buildozer.spec
+    
+    - name: 构建APK
+      run: |
+        export BUILDOLDER_CACHE_DIR="$HOME/.buildozer"
+        mkdir -p $BUILDOLDER_CACHE_DIR
+        buildozer android debug
+        
+    - name: 上传APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: android-app
+        path: |
+          bin/*.apk
+          bin/*.aab
+        retention-days: 30
+    
+    - name: 创建发布版本
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: ncipollo/release-action@v1
+      with:
+        artifacts: "bin/*.apk,bin/*.aab"
+        token: ${{ secrets.GITHUB_TOKEN }}
